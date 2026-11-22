@@ -67,6 +67,10 @@
   .salagrid h2{font-size:clamp(9px,2.2vw,12px);color:var(--yellow);margin:0 0 8px;font-weight:400}
   .salarow{display:flex;align-items:center;justify-content:space-between;gap:8px;font-size:clamp(8px,2vw,11px);padding:4px 0;border-bottom:1px solid #1d2c55}
   .salarow .st{color:#9fb3d9}
+.salarow.rkrow{display:grid;grid-template-columns:2.4em 1fr auto;gap:6px}
+.rkn{text-align:right}
+.rknick{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;min-width:0}
+.rkv{text-align:right;white-space:nowrap}
   .salarow button{font:inherit;font-size:inherit;padding:6px 10px;background:var(--yellow);color:#05081a;border:0;cursor:pointer}
   .salarow button:disabled{opacity:.35;cursor:not-allowed}
   .stbox{font-size:clamp(8px,2.2vw,12px);line-height:2;overflow-x:auto;max-width:100%}
@@ -3339,8 +3343,8 @@
         if (kind === 'red' && h >= 185 && h <= 265){ p[i] = mx; p[i+1] = Math.round(mn*.6); p[i+2] = Math.round(mn*.7); }
         else if (kind === 'blue' && (h <= 14 || h >= 338) && sat > .4){ p[i] = Math.round(mn*.7); p[i+1] = Math.round(mn + ch*.55); p[i+2] = mx; }
         else if (kind === 'green' && h >= 290 && h < 352 && sat > .3){ p[i] = mn; p[i+1] = mx; p[i+2] = Math.round(mn + ch*.35); }
-        else if (kind === 'pink' && h >= 30 && h <= 170 && sat > .3){ p[i] = mx; p[i+1] = Math.round(mn + ch*.25); p[i+2] = Math.round(mn + ch*.6); }
-        else if (kind === 'ygreen' && h >= 30 && h <= 75 && sat > .3){ p[i] = Math.round(mn + ch*.15); p[i+1] = mx; p[i+2] = Math.round(mn + ch*.35); }
+        else if (kind === 'pink' && h >= 25 && h <= 170 && sat > .7){ p[i] = mx; p[i+1] = Math.round(mn + ch*.25); p[i+2] = Math.round(mn + ch*.6); }
+        else if (kind === 'ygreen' && h >= 25 && h <= 75 && sat > .7){ p[i] = Math.round(mn + ch*.15); p[i+1] = mx; p[i+2] = Math.round(mn + ch*.35); }
       }
       x.putImageData(d, 0, 0);
     } catch(e) { return img; }
@@ -3457,6 +3461,7 @@
       const t = wall(); taps = taps.filter(x => t - x < 4000); taps.push(t);
       if (taps.length < 8) return; taps = [];
       $('ovStart').hidden = true; $('ovStats').hidden = false; $('stBody').textContent = 'Carico…';
+      try { localStorage.setItem('ovOspMark', '1'); } catch(e) {}
       if (!STATS.read){ $('stBody').textContent = 'Le statistiche si vedono solo dall\'app e dal sito.'; return; }
       STATS.read((v, err) => {
         if (!v){ $('stBody').textContent = 'Non riesco a leggere i numeri (' + (err && err.code || 'errore') + '). Controlla le regole di Firebase.'; return; }
@@ -3538,6 +3543,7 @@
     people.sort((a, b) => (a.id === SALA.id ? -1 : b.id === SALA.id ? 1 : a.nick.localeCompare(b.nick))).forEach(p => {
       const row = document.createElement('div'); row.className = 'salarow';
       const name = document.createElement('span'); name.textContent = p.nick + (p.id === SALA.id ? ' (tu)' : '');
+      if (p.bot && ospMark()){ const d = document.createElement('span'); d.textContent = ' •'; d.style.color = '#5b6b8f'; name.appendChild(d); }
       const st = document.createElement('span'); st.className = 'st'; st.textContent = p.stato === 'in partita' ? '🟡 in partita' : '🟢 libero';
       row.appendChild(name); row.appendChild(st);
       if (p.id !== SALA.id){
@@ -3553,9 +3559,12 @@
     const rk = Object.values(SALA.rank).filter(x => x && x.nick).sort((a, b) => (b.v || 0) - (a.v || 0) || (a.g || 0) - (b.g || 0)).slice(0, 10);
     if (!rk.length){ const e = document.createElement('div'); e.className = 'salarow'; e.textContent = 'Ancora nessuna vittoria: sii il primo!'; R.appendChild(e); }
     rk.forEach((x, i) => { const row = document.createElement('div'); row.className = 'salarow';
-      const a = document.createElement('span'); a.textContent = (i + 1) + '. ' + x.nick;
-      const b = document.createElement('span'); b.className = 'st'; b.textContent = (x.v || 0) + ' vittorie / ' + (x.g || 0) + ' partite';
-      row.appendChild(a); row.appendChild(b); R.appendChild(row); });
+      row.classList.add('rkrow');
+      const n = document.createElement('span'); n.className = 'rkn'; n.textContent = (i + 1) + '.';
+      const a = document.createElement('span'); a.className = 'rknick'; a.textContent = x.nick;
+      if (x.o && ospMark()){ const d = document.createElement('span'); d.textContent = ' •'; d.style.color = '#5b6b8f'; a.appendChild(d); }
+      const b = document.createElement('span'); b.className = 'st rkv'; b.textContent = (x.v || 0) + ' V · ' + (x.g || 0) + ' P';
+      row.appendChild(n); row.appendChild(a); row.appendChild(b); R.appendChild(row); });
   }
   // sfidare qualcuno
   function salaChallenge(to, nick){
@@ -3608,6 +3617,8 @@
     const inc = n => firebase.database.ServerValue.increment(n);
     db.ref('classifica/' + nickKey(SALA.nick)).update({ nick: SALA.nick, v: inc(win ? 1 : 0), g: inc(1) }).catch(() => {});
   }
+  // puntino grigio sugli ospiti: solo sul telefono dove si è aperta la schermata segreta
+  function ospMark(){ try { return localStorage.getItem('ovOspMark') === '1'; } catch(e) { return false; } }
   /* ---------- OSPITI DELLA SALA: 7 giocatori, uguali su tutti i telefoni (calcolati dall'orologio del server) ---------- */
   const OSP = (() => {
     const H = str => { let h = 2166136261; for (let i = 0; i < str.length; i++){ h ^= str.charCodeAt(i); h = Math.imul(h, 16777619); } return h >>> 0; };
