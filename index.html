@@ -3071,6 +3071,7 @@
       leave(){ clearInterval(beatT); base.off(); me.remove().catch(() => {}); cb = () => {}; } };
   }
   async function mpTransport(code){
+    if (OSP.mine(code)) return OSP.transport();
     // dentro Claude Firebase è bloccato: lì si usa la stanza di Claude; sul sito e nell'APK si usa Firebase
     const inClaude = !!(window.claude && window.claude.use);
     const fb = inClaude ? null : mpFirebase(code); if (fb) return fb;
@@ -3161,7 +3162,8 @@
     $('ovMp').hidden = true; $('ovStart').hidden = true;
     S.mp = { mode, team: role0 === 'tira' ? 'mf' : 'av', r: 0, shooter: 'mf', keeper: 'av', phase: 'pre', leg: 1, pauses: 0, lastSeen: wall(), rage: 0 };
     $('mpBar').hidden = false;
-    if (S.mp.team === 'mf') STATS.hit(MP.online ? 'sfide_online' : mode === 'sfida' ? 'private_sfida' : 'private_leggenda');   // una volta per partita
+    if (MP.net && MP.net.kind === 'bot') STATS.hit('sfide_ospiti');
+    else if (S.mp.team === 'mf') STATS.hit(MP.online ? 'sfide_online' : mode === 'sfida' ? 'private_sfida' : 'private_leggenda');   // una volta per partita
     dropSuspended(); ac(); unlockVoice();
     ready.then(() => {
       startGame('sfida'); S.eggUsed = true; hideSubs(); S.mode = 'mpPre'; S.t = 0;
@@ -3288,7 +3290,7 @@
     const m = S.mp; if (!m || m.phase === 'end') return; m.phase = 'end'; S.mode = 'over'; hideSubs();
     $('mpBar').hidden = true; $('ovMpPause').hidden = true; $('ovMpExit').hidden = true;
     const ab = v === 'abbandono' || v === 'abbandono-io';
-    if (MP.online) salaResult(v === 'abbandono' || v === m.team);
+    if (MP.online){ salaResult(v === 'abbandono' || v === m.team); if (MP.net && MP.net.kind === 'bot') OSP.result(v === 'abbandono-io' || v === (m.team === 'mf' ? 'av' : 'mf')); }
     $('mpAgain').style.display = $('mpSwap').style.display = ab ? 'none' : '';
     if (ab){
       $('mpEndTitle').textContent = v === 'abbandono' ? 'HAI VINTO!' : 'HAI ABBANDONATO';
@@ -3458,7 +3460,7 @@
       if (!STATS.read){ $('stBody').textContent = 'Le statistiche si vedono solo dall\'app e dal sito.'; return; }
       STATS.read((v, err) => {
         if (!v){ $('stBody').textContent = 'Non riesco a leggere i numeri (' + (err && err.code || 'errore') + '). Controlla le regole di Firebase.'; return; }
-        const rows = [['aperture','Aperture'],['dispositivi_diversi','Dispositivi diversi'],['partite_sfida','Sfida (CPU)'],['partite_leggenda','Leggenda (CPU)'],['ingressi_sala','Ingressi in sala'],['sfide_online','Sfide online'],['private_sfida','Privata Sfida'],['private_leggenda','Privata Leggenda']];
+        const rows = [['aperture','Aperture'],['dispositivi_diversi','Dispositivi diversi'],['partite_sfida','Sfida (CPU)'],['partite_leggenda','Leggenda (CPU)'],['ingressi_sala','Ingressi in sala'],['sfide_online','Sfide online'],['private_sfida','Privata Sfida'],['private_leggenda','Privata Leggenda'],['sfide_ospiti','Sfide con ospiti']];
         const a = v.app || {}, b = v.sito || {};
         $('stBody').innerHTML = '<table><tr><th></th><th>APP</th><th>SITO</th></tr>' + rows.map(([k, l]) => '<tr><td>' + l + '</td><td>' + (a[k] || 0) + '</td><td>' + (b[k] || 0) + '</td></tr>').join('') + '</table>';
       });
@@ -3530,7 +3532,7 @@
   function salaRender(){
     if ($('ovSala').hidden) return;
     const now = salaNow();
-    const people = Object.keys(SALA.list).map(id => Object.assign({ id }, SALA.list[id])).filter(p => p.nick && (!p.hb || now - p.hb < 20000));
+    const people = Object.keys(SALA.list).map(id => Object.assign({ id }, SALA.list[id])).filter(p => p.nick && (!p.hb || now - p.hb < 20000)).concat(OSP.people());
     $('salaHead').textContent = 'Sei ' + SALA.nick + ' · online adesso: ' + people.length;
     const L = $('salaList'); L.innerHTML = '';
     people.sort((a, b) => (a.id === SALA.id ? -1 : b.id === SALA.id ? 1 : a.nick.localeCompare(b.nick))).forEach(p => {
@@ -3541,7 +3543,7 @@
       if (p.id !== SALA.id){
         const b = document.createElement('button'); b.type = 'button'; b.textContent = 'SFIDA';
         b.disabled = p.stato === 'in partita' || !!SALA.out;
-        b.addEventListener('click', () => salaChallenge(p.id, p.nick));
+        b.addEventListener('click', () => p.bot ? OSP.challenge(p) : salaChallenge(p.id, p.nick));
         row.appendChild(b);
       }
       L.appendChild(row);
@@ -3574,7 +3576,7 @@
   function salaIncoming(all){
     const now = salaNow();
     const list = Object.keys(all).map(from => Object.assign({ from }, all[from])).filter(x => x.stato === 'attesa' && (!x.at || now - x.at < 22000));
-    if (SALA.inc && !list.some(x => x.from === SALA.inc.from)){ SALA.inc = null; $('ovInvite').hidden = true; }
+    if (SALA.inc && !SALA.inc.bot && !list.some(x => x.from === SALA.inc.from)){ SALA.inc = null; $('ovInvite').hidden = true; }
     if (SALA.inc || !list.length) return;
     const x = list[0];
     if (S.mp || !SALA.here || SALA.out){ salaDb().ref('inviti/' + SALA.id + '/' + x.from).update({ stato: 'no' }).catch(() => {}); return; }
@@ -3584,6 +3586,7 @@
   }
   function salaAnswer(yes){
     const x = SALA.inc; if (!x) return; SALA.inc = null; $('ovInvite').hidden = true;
+    if (x.bot){ if (yes) OSP.accept(x); return; }
     const r = salaDb().ref('inviti/' + SALA.id + '/' + x.from);
     if (!yes){ r.update({ stato: 'no' }).catch(() => {}); return; }
     const code = String(1000 + Math.floor(Math.random()*9000)) + Math.random().toString(36).slice(2, 5);
@@ -3605,6 +3608,161 @@
     const inc = n => firebase.database.ServerValue.increment(n);
     db.ref('classifica/' + nickKey(SALA.nick)).update({ nick: SALA.nick, v: inc(win ? 1 : 0), g: inc(1) }).catch(() => {});
   }
+  /* ---------- OSPITI DELLA SALA: 7 giocatori, uguali su tutti i telefoni (calcolati dall'orologio del server) ---------- */
+  const OSP = (() => {
+    const H = str => { let h = 2166136261; for (let i = 0; i < str.length; i++){ h ^= str.charCodeAt(i); h = Math.imul(h, 16777619); } return h >>> 0; };
+    const prng = seed => { let a = seed >>> 0; return () => { a = (a + 0x6D2B79F5) >>> 0; let t = a; t = Math.imul(t ^ t >>> 15, t | 1); t ^= t + Math.imul(t ^ t >>> 7, t | 61); return ((t ^ t >>> 14) >>> 0) / 4294967296; }; };
+    const u01 = (...k) => prng(H(k.join('|')))();
+    const R = a => a[Math.floor(Math.random() * a.length)];
+    const rr = (a, b) => a + Math.random() * (b - a);
+    const EPOCH = 6 * 3600e3, SLOT = 5 * 60e3, SUB = 75e3, NB = 7;
+    const A = ['Sipontino','Gargano','Ciccillo','Miramare','Torrione','Siponto','Testamatta','CurvaSud','Paranza','Scirocco','Bomber','Capitano','Lupo','Tamburo','Molo','Biancazzurro','Delfino','Gabbiano'];
+    const N = ['Peppe','Michele','Matteo','Antonio','Franco','Luigi','Rocco','Nicola','Lello','Tonino','Salvatore','Gianni','Mimmo','Pasquale','Raffaele','Vito','Ciro','Leo','Andrea','Dario','Enzo','Pino','Toto','Gigi'];
+    const S1 = ['_88','74','_TM','91','_10','_sud','_9','2003','_mf','_71','92','_07','86','_99','2010','_fg'];
+    const rosters = {};
+    // gruppo di 7 nomi, uguale per tutti nelle stesse 6 ore
+    function roster(ep){
+      if (rosters[ep]) return rosters[ep];
+      const r = prng(H('ovunque-ospiti-' + ep)), out = [], usedW = new Set();
+      const P = a => { for (let i = 0; i < 50; i++){ const w = a[Math.floor(r() * a.length)]; if (!usedW.has(w)){ usedW.add(w); return w; } } return a[0]; };
+      while (out.length < NB){
+        const x = r(); let n;
+        if (x < .35) n = P(A) + P(S1);
+        else if (x < .65) n = P(N) + P(S1);
+        else if (x < .82) n = P(N).toLowerCase() + '.' + P(A).toLowerCase().slice(0, 6);
+        else n = P(N) + ' ' + P(['TM','MF','Ultras','Sud','Siponto','10']);
+        n = n.slice(0, 16);
+        out.push({ id: 'osp' + ep + '_' + out.length, name: n, skill: .35 + r() * .4 });
+      }
+      return (rosters[ep] = out);
+    }
+    // chi è in sala adesso: sempre almeno 2, a volte 3 o 4; cambia ogni 5 minuti
+    function online(t){
+      const ep = Math.floor(t / EPOCH), s = Math.floor(t / SLOT), ros = roster(ep);
+      const x = u01('k', s), k = x < .45 ? 2 : x < .8 ? 3 : 4;
+      return ros.map((o, i) => ({ o, h: u01('on', ep, s, i) })).sort((a, b) => a.h - b.h).slice(0, k).map(z => z.o);
+    }
+    const statoOf = (o, t) => u01('st', o.name, Math.floor(t / SUB)) < .28 ? 'in partita' : 'libero';
+    let cur = null, nextInv = 0, busy = null; const codes = new Set();
+    const realNames = () => {
+      const now = salaNow(), set = new Set();
+      Object.values(SALA.list || {}).forEach(p => { if (p && p.nick && (!p.hb || now - p.hb < 20000)) set.add(p.nick.toLowerCase()); });
+      if (SALA.nick) set.add(SALA.nick.toLowerCase());
+      return set;
+    };
+    function people(){
+      if (!SALA.here) return [];
+      const t = salaNow(), real = realNames();
+      return online(t).filter(o => !real.has(o.name.toLowerCase()))
+        .map(o => ({ id: o.id, nick: o.name, stato: statoOf(o, t), hb: t, bot: o }));
+    }
+    // mentre giochi con un ospite, gli altri lo vedono "in partita" nella sala vera
+    function markBusy(o){
+      const db = salaDb(); if (!db) return;
+      const ref = db.ref('lobby/o' + H(o.name).toString(36));
+      try { ref.onDisconnect().remove(); } catch(e) {}
+      const beat = () => ref.set({ nick: o.name, stato: 'in partita', hb: TSV() }).catch(() => {});
+      beat(); busy = { ref, iv: setInterval(beat, 5000) };
+    }
+    function unmarkBusy(){ if (!busy) return; clearInterval(busy.iv); busy.ref.remove().catch(() => {}); busy = null; }
+    function tick(){
+      // ogni tanto un ospite sfida te
+      if (SALA.here && !$('ovSala').hidden && !S.mp && !SALA.inc && !SALA.out && !cur){
+        const t = wall();
+        if (!nextInv) nextInv = t + rr(35e3, 80e3);
+        else if (t > nextInv){
+          nextInv = t + rr(70e3, 160e3);
+          const free = people().filter(p => p.stato === 'libero');
+          if (free.length){
+            const p = R(free);
+            SALA.inc = { from: p.id, nick: p.nick, bot: p.bot }; SALA.incT = wall() + 20000;
+            $('invTitle').textContent = p.nick + ' TI SFIDA!'; $('invSub').textContent = 'Modalità Sfida: 5 rigori a testa, poi oltranza';
+            $('ovInvite').hidden = false; play('whistle', { vol: .4 });
+          }
+        }
+      }
+      salaRender();
+    }
+    setInterval(tick, 1000);
+    function challenge(p){
+      const o = p.bot; if (SALA.out) return;
+      SALA.out = { to: o.id, nick: p.nick, bot: true, t: wall() };
+      $('salaInfo').textContent = 'Hai sfidato ' + p.nick + '. Aspetto la risposta…'; salaRender();
+      const yes = Math.random() < .88, wait = yes ? rr(2200, 7500) : rr(9000, 21000);
+      setTimeout(() => {
+        if (!SALA.out || SALA.out.to !== o.id) return;
+        SALA.out = null;
+        const still = people().find(x => x.bot === o);
+        if (yes && still && still.stato === 'libero'){ start(o, 'tira'); return; }
+        $('salaInfo').textContent = Math.random() < .5 ? p.nick + ' ha rifiutato la sfida.' : p.nick + ' non ha risposto.'; salaRender();
+      }, wait);
+    }
+    function start(o, role){
+      cur = o; nextInv = 0; markBusy(o);
+      const code = String(1000 + Math.floor(Math.random()*9000)) + Math.random().toString(36).slice(2, 5);
+      codes.add('s' + code); salaStart(code, role, o.name);
+    }
+    function accept(x){ start(x.bot, 'para'); }
+    // l'avversario: si comporta come un telefono collegato
+    function transport(){
+      const o = cur || roster(Math.floor(salaNow() / EPOCH))[0], st = { e: MP.me.e || 1 }; let cb = () => {}, alive = true, dec = null, rematch = null;
+      const now = () => wall(), joinAt = now() + rr(500, 1400), challenger = !MP.autoRole;
+      const team = () => S.mp ? (S.mp.team === 'mf' ? 'av' : 'mf') : null;
+      function brain(t){
+        const me = MP.me, m = S.mp;
+        if (me.ping && (!st.pong || st.pong.id !== me.ping.id) && t - me.ping.t > rr(40, 140)) st.pong = { id: me.ping.id, t };
+        // rivincita: a volte sì, a volte se ne va
+        if (me.e > st.e){
+          if (!rematch) rematch = { at: t + rr(1500, 4500), yes: Math.random() < .55 };
+          if (t < rematch.at) return;
+          if (!rematch.yes){ leave(true); return; }
+          st.e = me.e; st.pick = null; st.choice = null; st.go = null; rematch = null; dec = null;
+        }
+        const mp = me.pick && me.pick.e === st.e ? me.pick : null;
+        if (!m || m.phase === 'end'){
+          if (st.pick && st.pick.e === st.e) return;
+          if (mp){ if (!dec) dec = { at: t + rr(400, 1100) }; if (t > dec.at){ st.pick = { role: mp.role === 'tira' ? 'para' : 'tira', mode: mp.mode, at: mp.at + 1, e: st.e }; dec = null; } }
+          else if (challenger){ if (!dec) dec = { at: t + rr(1200, 2600) }; if (t > dec.at){ st.pick = { role: 'tira', mode: 'sfida', at: t, e: st.e }; dec = null; } }
+          return;
+        }
+        const bt = team(), iShoot = m.shooter === bt;
+        if (['choose', 'wait'].includes(m.phase) && !(st.choice && st.choice.r === m.r && st.choice.e === st.e)){
+          if (!dec || dec.r !== m.r) dec = { r: m.r, at: t + (iShoot ? rr(1700, 6500) : rr(1200, 5500)) * (Math.random() < .12 ? 1.6 : 1) };
+          if (t > dec.at){
+            let u, v;
+            if (iShoot){
+              const sk = o.skill, s = Math.random() < .5 ? -1 : 1;
+              if (Math.random() < (1 - sk) * .22){ if (Math.random() < .5){ u = s * rr(.98, 1.1); v = rr(.2, .7); } else { u = s * rr(.3, .8); v = rr(.97, 1.08); } }
+              else if (Math.random() < .15 + sk * .15){ u = s * rr(.75, .92); v = rr(.72, .9); }
+              else if (Math.random() < .12){ u = rr(-.15, .15); v = rr(.15, .6); }
+              else { u = s * rr(.3, .85); v = rr(.08, .8); }
+            } else {
+              const r = Math.random();
+              u = r < .12 ? 0 : (r < .56 ? -1 : 1) * rr(.35, .8); v = rr(.15, .75);
+            }
+            st.choice = { e: st.e, r: m.r, u, v };
+          }
+        }
+        if (iShoot && st.choice && st.choice.r === m.r && me.choice && me.choice.r === m.r && me.choice.e === st.e && !(st.go && st.go.r === m.r && st.go.e === st.e))
+          st.go = { e: st.e, r: m.r, at: t + 1300 };
+      }
+      const iv = setInterval(() => {
+        if (!alive) return; const t = now(); if (t < joinAt) return;
+        brain(t); if (!alive) return;
+        st.hb = t + (MP.mySOff || 0);
+        cb([Object.assign({ peer: 'p' + o.id }, st)]);
+      }, 250);
+      function leave(gone){ alive = false; clearInterval(iv); if (gone){ cb([]); unmarkBusy(); } cb = () => {}; }
+      return { kind: 'bot', presence(){}, onPeers: f => { cb = f; }, leave(){ leave(false); unmarkBusy(); if (cur === o) cur = null; } };
+    }
+    function result(win){
+      const o = cur; if (!o) return;
+      const db = salaDb(); if (!db) return;
+      const inc = n => firebase.database.ServerValue.increment(n);
+      db.ref('classifica/' + nickKey(o.name)).update({ nick: o.name, v: inc(win ? 1 : 0), g: inc(1), o: 1 }).catch(() => {});
+    }
+    return { people, challenge, accept, transport, result, mine: c => codes.has(c) };
+  })();
   $('salaGo').addEventListener('click', salaEnter);
   $('salaExit').addEventListener('click', salaLeave);
   $('salaBackTop').addEventListener('click', salaLeave);
