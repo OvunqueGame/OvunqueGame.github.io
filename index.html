@@ -1322,7 +1322,7 @@
     if (r === 'gol'){
       S.gol++; S.zoom = 1; sfx.goal(); if (!(S.mp && S.mp.shooter === 'av')){ S.celeb = 3.2; confetti(); smokeBurst(); }
       S.ripple = { x: s.bx, y: s.by, t: 0 };
-      s.phys = { vx: s.u*30, vy: -20, g: 500, dr: 0, floor: Math.min(GLINE - 10, s.by + 40) };
+      s.phys = { vx: s.u*30, vy: -20, g: 500, dr: 0, floor: GLINE - 4 - s.br, bounce: true };
       let t = 'GOL!', sub = pick(['palla da una parte, portiere dall\'altra','rete gonfia','lo stadio esplode','il bomber colpisce ancora']);
       if (au > .75 && s.v > .72){ t = 'SOTTO IL SETTE!'; sub = 'dove il portiere non arriva'; }
       else if (s.v < .2 && au > .55){ t = 'RASOTERRA!'; sub = 'angolino basso, chirurgico'; }
@@ -1385,7 +1385,7 @@
   function resolvePara(s, r, au){
     if (r === 'gol'){
       sfx.out(); S.ripple = { x: s.bx, y: s.by, t: 0 };
-      s.phys = { vx: s.u*30, vy: -20, g: 500, dr: 0, floor: Math.min(GLINE - 10, s.by + 40) };
+      s.phys = { vx: s.u*30, vy: -20, g: 500, dr: 0, floor: GLINE - 4 - s.br, bounce: true };
       const t = !S.pick ? 'GOL SUBITO' : (Math.sign(s.ku) && Math.sign(s.ku) !== Math.sign(s.u) ? 'SPIAZZATO!' : 'GOL SUBITO');
       banner(t, !S.pick ? 'non ti sei tuffato' : pick(['la prossima la prendi','imparabile','ci sei andato vicino']));
       bigText(t, '#ffffff');
@@ -2669,7 +2669,7 @@
       const gr = BALL.y + BALL.r, fy = gr + (GLINE - gr)*p.z - s.br;   // centro del pallone appoggiato sul prato a quella distanza
       if (s.by > fy){ s.by = fy; if (p.vy > 60){ p.vy *= -.45; p.vx *= .8; p.vz *= .8; } else { p.vy = 0; p.vx *= .9; p.vz *= .9; } }
     } else s.br = Math.max(6, Math.min(40, s.br + (p.dr || 0)*dt));
-    if (p.floor && s.by > p.floor){ s.by = p.floor; p.vy = 0; p.vx *= .85; }
+    if (p.floor && s.by > p.floor){ s.by = p.floor; if (p.bounce && p.vy > 120){ p.vy *= -.35; p.vx *= .8; } else { p.vy = 0; p.vx *= .85; } }
     if (p.z === undefined && !p.floor && !p.fade && s.by > 900){ s.by = 900; p.vy *= -.4; p.vx *= .7; }
     let a = 1; if (p.fade) a = Math.max(0, 1 - S.t/.8);
     if (a > 0) ballDraw(s.bx, s.by, s.br, a);
